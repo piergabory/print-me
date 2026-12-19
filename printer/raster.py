@@ -152,6 +152,20 @@ def printer_device():
 def write_printer(fd, commands):
     for command in commands:
         write_all(fd, command)
+    drain_printer(fd)
+
+
+def drain_printer(fd):
+    """Wait for the final nonblocking USB transfer before closing the device."""
+    poller = select.poll()
+    poller.register(fd, select.POLLOUT)
+    events = poller.poll(30_000)
+    if not events:
+        raise OSError("printer drain timed out")
+    flags = events[0][1]
+    errors = select.POLLERR | select.POLLHUP | select.POLLNVAL
+    if flags & errors or not flags & select.POLLOUT:
+        raise OSError("printer disconnected during transfer")
 
 
 def write_all(fd, command):

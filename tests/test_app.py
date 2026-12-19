@@ -102,6 +102,18 @@ class SubmissionTests(unittest.TestCase):
 
 
 class RasterTests(unittest.TestCase):
+    def test_receipt_contains_sender_metadata(self):
+        with (
+            patch.object(config, "WIDTH", 512),
+            patch.object(raster, "draw_lines", wraps=raster.draw_lines) as draw,
+        ):
+            raster.render("hello", None, "203.0.113.1", "Test Browser", "Earth")
+        lines = draw.call_args_list[-1].args[1]
+        self.assertEqual(
+            lines,
+            ["IP: 203.0.113.1", "Country: Earth", "Browser: Test Browser"],
+        )
+
     def test_grayscale_image_is_dithered_for_the_printer(self):
         image = Image.new("RGB", (100, 100), (128, 128, 128))
         canvas = raster.render("", image, "1.1.1.1", "browser", "Earth")
@@ -208,16 +220,15 @@ class RasterTests(unittest.TestCase):
             patch.object(raster.os, "close") as close,
             patch.object(raster.fcntl, "flock") as lock,
             patch.object(raster, "write_all") as write,
+            patch.object(raster, "drain_printer") as drain,
         ):
             with raster.printer_device() as fd:
                 lock.assert_called_once_with(
                     fd, raster.fcntl.LOCK_EX | raster.fcntl.LOCK_NB
                 )
                 raster.write_printer(fd, commands)
-            self.assertEqual(
-                write.call_args_list,
-                [call(42, command) for command in commands],
-            )
+            write.assert_has_calls([call(fd, c) for c in commands])
+            drain.assert_called_once_with(fd)
             close.assert_called_once_with(42)
 
     def test_oversized_text_is_rejected(self):
@@ -399,6 +410,15 @@ class HttpTests(unittest.TestCase):
         with patch.object(raster, "write_printer") as printer:
             self.assertEqual(self.post("two")[0], 503)
             printer.assert_not_called()
+
+    def test_drain_failure_disables_printing_after_reservation(self):
+        with (
+            patch.object(raster, "write_all"),
+            patch.object(raster, "drain_printer", side_effect=OSError),
+        ):
+            self.assertEqual(self.post("one")[0], 503)
+        self.assertTrue(web.PRINTER_FAULTED)
+        self.assertEqual(len(web.STATE.seen), 1)
 
     def test_busy_printer_does_not_reserve_or_disable(self):
         with patch.object(
