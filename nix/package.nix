@@ -1,7 +1,15 @@
-{ runCommand, makeWrapper, python3, dejavu_fonts }:
+{
+  runCommand,
+  makeWrapper,
+  python3,
+  dejavu_fonts,
+}:
 
 let
-  python = python3.withPackages (ps: [ ps.pillow ps.geoip2 ]);
+  python = python3.withPackages (ps: [
+    ps.pillow
+    ps.geoip2
+  ]);
 in
 runCommand "print-me" { nativeBuildInputs = [ makeWrapper ]; } ''
   mkdir -p "$out/lib/print-me" "$out/bin"

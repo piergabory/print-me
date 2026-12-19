@@ -3,3 +3,11 @@ __pycache__/
 *.pyc
 node_modules/
 .ruff_cache/
+.direnv/
+.env
+.env.*
+*.key
+*.pem
+*.p12
+/result
+/result-*

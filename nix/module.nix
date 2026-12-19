@@ -1,13 +1,27 @@
 flake:
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 let
-  inherit (lib) mkEnableOption mkIf mkOption types;
+  inherit (lib)
+    mkEnableOption
+    mkIf
+    mkOption
+    types
+    ;
   cfg = config.services.print-me;
   tls = cfg.tlsCertificate != null && cfg.tlsCertificateKey != null;
-  loopback = builtins.elem cfg.listenAddress [ "127.0.0.1" "[::1]" ];
-  trustedNetworks = lib.concatMapStringsSep "\n"
-    (network: "set_real_ip_from ${network};") cfg.trustedProxyNetworks;
+  loopback = builtins.elem cfg.listenAddress [
+    "127.0.0.1"
+    "[::1]"
+  ];
+  trustedNetworks = lib.concatMapStringsSep "\n" (
+    network: "set_real_ip_from ${network};"
+  ) cfg.trustedProxyNetworks;
 in
 {
   options.services.print-me = {
@@ -94,7 +108,10 @@ in
     };
 
     printerRotation = mkOption {
-      type = types.enum [ 0 180 ];
+      type = types.enum [
+        0
+        180
+      ];
       default = 180;
       description = "Receipt rotation in degrees.";
     };
@@ -113,7 +130,7 @@ in
         message = "Print Me nginx and backend ports must differ.";
       }
       {
-        assertion = builtins.mod cfg.printerWidthDots 8 == 0;
+        assertion = lib.mod cfg.printerWidthDots 8 == 0;
         message = "Print Me printerWidthDots must be divisible by eight.";
       }
       {
@@ -129,8 +146,7 @@ in
         message = "Print Me publicOrigin must use HTTPS when TLS is enabled.";
       }
       {
-        assertion = cfg.tlsCertificateKey == null
-          || !(lib.hasPrefix "/nix/store/" cfg.tlsCertificateKey);
+        assertion = cfg.tlsCertificateKey == null || !(lib.hasPrefix "/nix/store/" cfg.tlsCertificateKey);
         message = "Print Me TLS private keys must not be stored in the Nix store.";
       }
     ];
@@ -169,7 +185,11 @@ in
         RestrictSUIDSGID = true;
         RestrictRealtime = true;
         LockPersonality = true;
-        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" ];
+        RestrictAddressFamilies = [
+          "AF_UNIX"
+          "AF_INET"
+          "AF_INET6"
+        ];
         IPAddressDeny = "any";
         IPAddressAllow = [ "localhost" ];
         MemoryMax = "512M";
@@ -191,7 +211,13 @@ in
       '';
       virtualHosts.print-me = {
         inherit (cfg) serverName;
-        listen = [{ addr = cfg.listenAddress; port = cfg.port; ssl = tls; }];
+        listen = [
+          {
+            addr = cfg.listenAddress;
+            inherit (cfg) port;
+            ssl = tls;
+          }
+        ];
         onlySSL = tls;
         sslCertificate = mkIf tls cfg.tlsCertificate;
         sslCertificateKey = mkIf tls cfg.tlsCertificateKey;
