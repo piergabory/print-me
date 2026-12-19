@@ -1,0 +1,158 @@
+/* Preserve the source site's intentional cascade. */
+/* stylelint-disable no-descending-specificity */
+@font-face {
+  font-family: "Ioskeley Mono";
+  src: url("fonts/IoskeleyMono-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Ioskeley Mono";
+  src: url("fonts/IoskeleyMono-Bold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Ioskeley Mono";
+  src: url("fonts/IoskeleyMono-Italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+*:not(input) {
+  font:
+    1rem "Ioskeley Mono",
+    monospace;
+  margin: 0;
+  padding: 0;
+  text-decoration: none;
+}
+
+section,
+main > header {
+  max-width: 600px;
+  padding: 2rem;
+  margin: 4rem 0;
+  border: solid 1pt #928374;
+  background: #282828;
+}
+
+article {
+  margin: 2rem 0 1rem;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: bold;
+  margin: 0 0 1rem;
+  color: #b8bb26;
+}
+
+h1::before {
+  content: "# ";
+}
+
+h2::before {
+  content: "## ";
+}
+
+h3::before {
+  content: "### ";
+}
+
+hgroup {
+  color: #83a598;
+  margin-bottom: 1rem;
+}
+
+hgroup p {
+  margin: 0;
+}
+
+hgroup h1,
+hgroup h2,
+hgroup h3 {
+  color: #fabd2f;
+  margin: 0;
+}
+
+ul {
+  list-style-type: none;
+  margin: 1rem 0;
+  padding: 0 0 0 1.15rem;
+}
+
+ul li {
+  list-style: "- ";
+}
+
+ul li,
+ol li {
+  color: #a89984;
+}
+
+body {
+  background: #1d2021;
+  color: #ebdbb2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+a {
+  color: #fe8019;
+  text-decoration: none;
+}
+
+a:visited {
+  color: #d65d0e;
+}
+
+a::before {
+  content: "[";
+}
+
+a::after {
+  content: "]";
+}
+
+nav {
+  display: block;
+  margin: 1rem 0;
+}
+
+nav#badges a::before,
+nav#badges a::after {
+  content: none;
+  display: none;
+}
+
+p {
+  margin-bottom: 1rem;
+}
+
+.ctx {
+  color: #928374;
+  font-style: italic;
+}
+
+footer {
+  margin: 1rem;
+  max-width: 600px;
+  color: #928374;
+}
+
+footer a {
+  color: #928374;
+}
+
+footer a:visited {
+  color: #665c54;
+}

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Print a message</title>
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./preview.css" />
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <main class="page">
+      <section>
+        <form id="print-form">
+          <h2><label for="message">Message</label></h2>
+          <textarea id="message" maxlength="3000" rows="6"></textarea>
+
+          <h2><label for="image">Image</label></h2>
+          <input
+            id="image"
+            type="file"
+            accept="image/jpeg,image/png,image/webp,.jpg,.jpeg"
+          />
+
+          <button type="submit" id="send" disabled>Print</button>
+          <p id="status" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+      <div id="preview" class="preview" hidden>
+        <!-- html-validate-disable-next element-required-attributes -- The source is set to an in-memory preview. -->
+        <img
+          id="preview-image"
+          alt="Print preview, including your IP address, country and browser"
+        />
+        <p id="preview-metadata" class="visually-hidden"></p>
+      </div>
+    </main>
+  </body>
+</html>
