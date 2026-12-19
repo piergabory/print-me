@@ -175,7 +175,7 @@ class RasterTests(unittest.TestCase):
         self.assert_stripes_match(canvas, commands)
 
     def assert_stripes_match(self, canvas, commands):
-        headers, payloads = commands[1::2], commands[2::2]
+        headers, payloads = commands[1:-1:2], commands[2:-1:2]
         self.assertEqual(len(headers), len(payloads))
         heights = [int.from_bytes(header[6:8], "little") for header in headers]
         self.assertEqual(sum(heights), canvas.height)
@@ -191,10 +191,19 @@ class RasterTests(unittest.TestCase):
         canvas = Image.new("1", (config.WIDTH, 257), 1)
         commands = raster.raster_commands(canvas)
         heights = [
-            int.from_bytes(header[6:8], "little") for header in commands[1::2]
+            int.from_bytes(header[6:8], "little") for header in commands[1:-1:2]
         ]
         self.assertEqual(heights, [128, 128, 1])
         self.assert_stripes_match(canvas, commands)
+
+    def test_receipt_ends_with_one_full_cut(self):
+        for height in (1, 257):
+            with self.subTest(height=height):
+                canvas = Image.new("1", (config.WIDTH, height), 1)
+                commands = raster.raster_commands(canvas)
+                self.assertEqual(commands[-1], b"\x1dV\x00")
+                self.assertEqual(commands.count(b"\x1dV\x00"), 1)
+                self.assert_stripes_match(canvas, commands)
 
     def test_invalid_raster_is_rejected(self):
         canvas = Image.new("1", (config.WIDTH, config.MAX_HEIGHT + 1), 1)
@@ -371,7 +380,8 @@ class HttpTests(unittest.TestCase):
             self.request("POST", "/api/print", json.dumps(data), self.headers)
             expected = printable_preview(result["image"])
             commands = printer.call_args.args[1]
-            self.assertEqual(b"".join(commands[2::2]), expected)
+            self.assertEqual(b"".join(commands[2:-1:2]), expected)
+            self.assertEqual(commands[-1], b"\x1dV\x00")
 
     def test_changes_after_preview_cannot_be_printed(self):
         _, _, body = self.preview("hello")

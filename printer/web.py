@@ -111,7 +111,7 @@ def write_receipt(canvas, digest, ip):
     except raster.PrinterBusy:
         raise Problem(503, "Printer is busy. Please try again.") from None
     except (OSError, ValueError):
-        # A partial raster leaves the printer state unknown: fail closed.
+        # A partial receipt or cut leaves printer state unknown: fail closed.
         PRINTER_FAULTED = True
         raise Problem(
             503, "Printer error. Message will not be retried."

@@ -1,4 +1,4 @@
-"""Render a bounded receipt and write only ESC/POS raster commands."""
+"""Render a bounded receipt and send ESC/POS raster and cut commands."""
 
 import fcntl
 import math
@@ -19,6 +19,7 @@ MARGIN = 12
 LINE_HEIGHT = 29
 SMALL_HEIGHT = 23
 RASTER_ROWS = 128
+CUT_COMMAND = b"\x1dV\x00"
 
 
 class PrinterBusy(Exception):
@@ -115,7 +116,7 @@ def raster_header(width_bytes, height):
 
 
 def raster_commands(canvas):
-    """Use bounded raster stripes without feed or cut commands."""
+    """Use bounded raster stripes followed by a full-cut command."""
     if (
         canvas.mode != "1"
         or canvas.width != config.WIDTH
@@ -132,7 +133,7 @@ def raster_commands(canvas):
         )
         commands.append(raster_header(canvas.width // 8, stripe.height))
         commands.append(bytes(byte ^ 0xFF for byte in stripe.tobytes()))
-    return commands
+    return [*commands, CUT_COMMAND]
 
 
 @contextmanager
