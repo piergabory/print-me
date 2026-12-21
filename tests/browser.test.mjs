@@ -18,9 +18,8 @@ function previewResult() {
     image: "AA==",
     token: "preview-token",
     metadata: {
-      ip: "203.0.113.1",
-      country: "Example Country",
-      browser: "Example Browser",
+      location: "Example City, Example Region, Example Country",
+      timestamp: "2026-12-21T12:34:56+00:00",
     },
   };
 }
@@ -114,7 +113,7 @@ test("preview appears automatically with printed metadata", async () => {
   assert.equal(window.document.querySelector("#preview").hidden, false);
   assert.match(
     window.document.querySelector("#preview-metadata").textContent,
-    /203\.0\.113\.1.*Example Country.*Example Browser/,
+    /^Location: Example City, Example Region, Example Country\. Timestamp: 2026-12-21T12:34:56\+00:00\.$/,
   );
   assert.equal(window.document.querySelector("#send").disabled, false);
   page.dom.window.close();

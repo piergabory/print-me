@@ -134,7 +134,7 @@ function showPreview(data, result) {
   previewUrl = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
   previewImage.src = previewUrl;
   const details = result.metadata;
-  metadata.textContent = `IP: ${details.ip}. Country: ${details.country}. Browser: ${details.browser}.`;
+  metadata.textContent = `Location: ${details.location}. Timestamp: ${details.timestamp}.`;
   approvedSubmission = { ...data, preview: result.token };
   preview.hidden = false;
   send.disabled = false;

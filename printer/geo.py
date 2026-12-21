@@ -1,4 +1,4 @@
-"""Local-only country lookup."""
+"""Local-only approximate location lookup."""
 
 import geoip2.database
 import geoip2.errors
@@ -7,14 +7,10 @@ import maxminddb
 from . import config
 
 
-def country_for(ip):
+def location_for(ip):
     try:
         with geoip2.database.Reader(config.GEO_DB) as reader:
-            if "City" in reader.metadata().database_type:
-                record = reader.city(ip)
-            else:
-                record = reader.country(ip)
-            return record.country.name or "Unknown"
+            return location_from_reader(reader, ip)
     except (
         OSError,
         ValueError,
@@ -23,3 +19,14 @@ def country_for(ip):
         geoip2.errors.GeoIP2Error,
     ):
         return "Unknown"
+
+
+def location_from_reader(reader, ip):
+    if "City" in reader.metadata().database_type:
+        record = reader.city(ip)
+        parts = [record.city.name, record.subdivisions.most_specific.name]
+    else:
+        record = reader.country(ip)
+        parts = []
+    parts.append(record.country.name)
+    return ", ".join(part for part in parts if part) or "Unknown"

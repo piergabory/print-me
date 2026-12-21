@@ -3,7 +3,6 @@
 import fcntl
 import math
 import os
-import re
 import select
 import time
 from contextlib import contextmanager
@@ -46,25 +45,25 @@ def text_width():
     return config.WIDTH - 2 * MARGIN
 
 
-def metadata_values(ip, user_agent, country):
-    agent = re.sub(r"[^\x20-\x7e]", "?", user_agent)[:160] or "Unknown"
-    country = re.sub(r"[^\x20-\x7e]", "?", country)[:80]
-    return {"ip": ip, "country": country, "browser": agent}
+def metadata_values(location, timestamp):
+    location = "".join(c if c.isprintable() else "?" for c in location[:240])
+    return {
+        "location": location,
+        "timestamp": timestamp,
+    }
 
 
-def metadata_lines(ip, user_agent, country):
-    values = metadata_values(ip, user_agent, country)
+def metadata_lines(values):
     metadata = (
-        f"IP: {values['ip']}\nCountry: {values['country']}\n"
-        f"Browser: {values['browser']}"
+        f"Location: {values['location']}\nTimestamp: {values['timestamp']}"
     )
     return wrap(metadata, SMALL_FONT)
 
 
 def receipt_height(lines, info, image):
-    fixed = 2 * MARGIN + config.TEAR_HEIGHT + len(lines) * LINE_HEIGHT
+    fixed = MARGIN + config.TEAR_HEIGHT + len(lines) * LINE_HEIGHT
     fixed += len(info) * SMALL_HEIGHT + 20
-    remaining = config.MAX_HEIGHT - fixed
+    remaining = config.MAX_HEIGHT - config.CUTTER_OFFSET - fixed
     if remaining < (48 if image is not None else 0):
         raise Problem(400, "Message is too long to fit within 20 cm.")
     if image is not None:
@@ -88,14 +87,14 @@ def draw_lines(draw, lines, y, font, line_height):
     return y
 
 
-def render(text, image, ip, user_agent, country):
+def render(text, image, metadata):
     lines = wrap(text, FONT) if text else []
-    info = metadata_lines(ip, user_agent, country)
+    info = metadata_lines(metadata)
     height, image = receipt_height(lines, info, image)
     canvas = Image.new("L", (config.WIDTH, height), "white")
     draw = ImageDraw.Draw(canvas)
-    # Rotation reverses paper order, so put the final feed at the preview top.
-    y = MARGIN + (config.TEAR_HEIGHT if config.ROTATION == 180 else 0)
+    # Keep the visible cut margin after the content in either paper direction.
+    y = config.TEAR_HEIGHT if config.ROTATION == 180 else MARGIN
     if image is not None:
         canvas.paste(
             ImageOps.grayscale(image), ((config.WIDTH - image.width) // 2, y)
@@ -121,7 +120,7 @@ def raster_commands(canvas):
         canvas.mode != "1"
         or canvas.width != config.WIDTH
         or canvas.width % 8
-        or not 0 < canvas.height <= config.MAX_HEIGHT
+        or not 0 < canvas.height <= config.MAX_HEIGHT - config.CUTTER_OFFSET
     ):
         raise ValueError("Invalid printer raster")
     if config.ROTATION == 180:
@@ -133,7 +132,17 @@ def raster_commands(canvas):
         )
         commands.append(raster_header(canvas.width // 8, stripe.height))
         commands.append(bytes(byte ^ 0xFF for byte in stripe.tobytes()))
-    return [*commands, CUT_COMMAND]
+    return [*commands, *cutter_feed_commands(), CUT_COMMAND]
+
+
+def cutter_feed_commands():
+    """Advance the visible margin from the print head to the cutter."""
+    commands = []
+    for top in range(0, config.CUTTER_OFFSET, RASTER_ROWS):
+        rows = min(RASTER_ROWS, config.CUTTER_OFFSET - top)
+        commands.append(raster_header(config.WIDTH // 8, rows))
+        commands.append(bytes(config.WIDTH // 8 * rows))
+    return commands
 
 
 @contextmanager

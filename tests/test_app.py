@@ -5,6 +5,7 @@ import json
 import threading
 import unittest
 from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import call, patch
 
@@ -28,19 +29,93 @@ def printable_preview(encoded):
     return bytes(byte ^ 0xFF for byte in image.tobytes())
 
 
+def sample_metadata():
+    return raster.metadata_values(
+        "Test City, Test Region, Earth",
+        "2026-12-21T12:34:56+00:00",
+    )
+
+
+def location_record(city=None, region=None, country=None):
+    return SimpleNamespace(
+        city=SimpleNamespace(name=city),
+        subdivisions=SimpleNamespace(
+            most_specific=SimpleNamespace(name=region)
+        ),
+        country=SimpleNamespace(name=country),
+        street="123 Private Street",
+    )
+
+
+class GeoTests(unittest.TestCase):
+    def lookup(self, database_type, record):
+        reader = unittest.mock.MagicMock()
+        reader.metadata.return_value.database_type = database_type
+        reader.city.return_value = reader.country.return_value = record
+        with patch.object(geo.geoip2.database, "Reader") as factory:
+            factory.return_value.__enter__.return_value = reader
+            result = geo.location_for("1.1.1.1")
+        return result, reader
+
+    def test_city_record_uses_only_city_region_and_country(self):
+        record = location_record("Paris", "Ile-de-France", "France")
+        result, reader = self.lookup("GeoLite2-City", record)
+        self.assertEqual(result, "Paris, Ile-de-France, France")
+        reader.city.assert_called_once_with("1.1.1.1")
+
+    def test_missing_city_components_are_omitted(self):
+        for record, expected in (
+            (
+                location_record(region="Region", country="Country"),
+                "Region, Country",
+            ),
+            (location_record(city="City"), "City"),
+            (location_record(), "Unknown"),
+        ):
+            with self.subTest(expected=expected):
+                result, _ = self.lookup("GeoLite2-City", record)
+                self.assertEqual(result, expected)
+
+    def test_country_database_remains_supported(self):
+        record = SimpleNamespace(country=SimpleNamespace(name="France"))
+        result, reader = self.lookup("GeoLite2-Country", record)
+        self.assertEqual(result, "France")
+        reader.country.assert_called_once_with("1.1.1.1")
+        reader.city.assert_not_called()
+
+
 class StateTests(unittest.TestCase):
     def setUp(self):
         self.state = PrintState()
 
-    def test_rate_doubles_and_resets_after_day(self):
-        self.state.reserve("1.2.3.4", b"a", 100)
+    def test_cooldown_starts_after_five_prints_and_doubles(self):
+        for index in range(5):
+            self.state.reserve("1.2.3.4", bytes([index]), 100)
         with self.assertRaises(Problem) as error:
-            self.state.reserve("1.2.3.4", b"b", 159)
+            self.state.reserve("1.2.3.4", b"next", 159)
         self.assertEqual(error.exception.status, 429)
-        self.state.reserve("1.2.3.4", b"b", 160)
+        self.assertEqual(error.exception.retry, 1)
+        self.state.reserve("1.2.3.4", b"next", 160)
         self.assertEqual(self.state.ip_state["1.2.3.4"][2], 280)
-        self.state.reserve("1.2.3.4", b"c", 100 + config.DAY)
+
+    def test_rate_resets_after_day(self):
+        for index in range(5):
+            self.state.reserve("1.2.3.4", bytes([index]), 100)
+        self.state.reserve("1.2.3.4", b"next", 100 + config.DAY)
         self.assertEqual(self.state.ip_state["1.2.3.4"][1], 1)
+        self.state.reserve("1.2.3.4", b"another", 100 + config.DAY)
+
+    def test_cooldowns_are_per_ip_and_duplicates_do_not_count(self):
+        self.state.reserve("1.2.3.4", b"first", 100)
+        with self.assertRaises(Problem) as error:
+            self.state.reserve("1.2.3.4", b"first", 100)
+        self.assertEqual(error.exception.status, 409)
+        for index in range(4):
+            self.state.reserve("1.2.3.4", bytes([index]), 100)
+        self.state.reserve("5.6.7.8", b"other", 100)
+        with self.assertRaises(Problem) as error:
+            self.state.reserve("1.2.3.4", b"next", 100)
+        self.assertEqual(error.exception.status, 429)
 
     def test_duplicates_are_global_and_normalized(self):
         first = submission.fingerprint("café", None)
@@ -102,22 +177,29 @@ class SubmissionTests(unittest.TestCase):
 
 
 class RasterTests(unittest.TestCase):
+    def test_location_preserves_unicode_without_control_characters(self):
+        values = raster.metadata_values("Zürich\nCH", "t")
+        self.assertEqual(values["location"], "Zürich?CH")
+
     def test_receipt_contains_sender_metadata(self):
         with (
             patch.object(config, "WIDTH", 512),
             patch.object(raster, "draw_lines", wraps=raster.draw_lines) as draw,
         ):
-            raster.render("hello", None, "203.0.113.1", "Test Browser", "Earth")
+            raster.render("hello", None, sample_metadata())
         lines = draw.call_args_list[-1].args[1]
         self.assertEqual(
             lines,
-            ["IP: 203.0.113.1", "Country: Earth", "Browser: Test Browser"],
+            [
+                "Location: Test City, Test Region, Earth",
+                "Timestamp: 2026-12-21T12:34:56+00:00",
+            ],
         )
 
     def test_grayscale_image_is_dithered_for_the_printer(self):
         image = Image.new("RGB", (100, 100), (128, 128, 128))
-        canvas = raster.render("", image, "1.1.1.1", "browser", "Earth")
-        top = raster.MARGIN + (config.TEAR_HEIGHT if config.ROTATION else 0)
+        canvas = raster.render("", image, sample_metadata())
+        top = config.TEAR_HEIGHT if config.ROTATION == 180 else raster.MARGIN
         colors = {
             canvas.getpixel((x, y))
             for x in range(20, 120)
@@ -125,37 +207,55 @@ class RasterTests(unittest.TestCase):
         }
         self.assertEqual(colors, {0, 255})
 
-    def test_tear_zone_is_at_least_15mm(self):
-        millimeters = config.TEAR_HEIGHT * 25.4 / config.DPI
-        self.assertGreaterEqual(millimeters, 15)
-        self.assertLess(millimeters, 15 + 25.4 / config.DPI)
-
-    def test_tear_zone_follows_content_in_both_orientations(self):
+    def test_cutter_feed_follows_content_in_both_orientations(self):
         for rotation in (0, 180):
             with self.subTest(rotation=rotation):
                 with patch.object(config, "ROTATION", rotation):
-                    canvas = raster.render("hello", None, "1.1.1.1", "?", "?")
+                    image = Image.new("RGB", (40, 30), "black")
+                    canvas = raster.render("hello", image, sample_metadata())
                     commands = raster.raster_commands(canvas)
                 pixels = b"".join(commands[2::2])
-                tear_bytes = config.TEAR_HEIGHT * canvas.width // 8
-                self.assertEqual(pixels[-tear_bytes:], bytes(tear_bytes))
-                self.assertTrue(any(pixels[:-tear_bytes]))
-                self.assertLessEqual(canvas.height, config.MAX_HEIGHT)
+                row_size = canvas.width // 8
+                feed_size = row_size * (
+                    config.TEAR_HEIGHT + config.CUTTER_OFFSET
+                )
+                self.assertEqual(pixels[-feed_size:], bytes(feed_size))
+                last_rows = raster.SMALL_HEIGHT if rotation == 0 else 1
+                content_end = pixels[-feed_size - row_size * last_rows :]
+                self.assertTrue(any(content_end[:-feed_size]))
+                self.assertLessEqual(
+                    canvas.height + config.CUTTER_OFFSET, config.MAX_HEIGHT
+                )
 
-    def test_preview_omits_only_the_tear_zone_in_both_orientations(self):
+    def test_cutter_feed_is_at_least_5mm(self):
+        millimeters = config.TEAR_HEIGHT * 25.4 / config.DPI
+        self.assertGreaterEqual(millimeters, 5)
+        self.assertLess(millimeters, 5 + 25.4 / config.DPI)
+
+    def test_cutter_offset_is_at_least_20mm(self):
+        millimeters = config.CUTTER_OFFSET * 25.4 / config.DPI
+        self.assertGreaterEqual(millimeters, 20)
+        self.assertLess(millimeters, 20 + 25.4 / config.DPI)
+
+    def test_receipt_height_excludes_trailing_padding(self):
+        info = raster.metadata_lines(sample_metadata())
+        expected = raster.MARGIN + config.TEAR_HEIGHT + raster.LINE_HEIGHT + 20
+        expected += len(info) * raster.SMALL_HEIGHT
         for rotation in (0, 180):
             with self.subTest(rotation=rotation):
                 with patch.object(config, "ROTATION", rotation):
-                    canvas = raster.render("hello", None, "1.1.1.1", "?", "?")
+                    canvas = raster.render("hello", None, sample_metadata())
+                self.assertEqual(canvas.height, expected)
+
+    def test_preview_includes_cutter_feed_in_both_orientations(self):
+        for rotation in (0, 180):
+            with self.subTest(rotation=rotation):
+                with patch.object(config, "ROTATION", rotation):
+                    canvas = raster.render("hello", None, sample_metadata())
                     encoded = preview.encoded_image(canvas)
                 shown = Image.open(io.BytesIO(base64.b64decode(encoded)))
-                top = config.TEAR_HEIGHT if rotation == 180 else 0
-                bottom = canvas.height
-                if rotation == 0:
-                    bottom -= config.TEAR_HEIGHT
-                expected = canvas.crop((0, top, canvas.width, bottom))
-                self.assertEqual(shown.size, expected.size)
-                self.assertEqual(shown.tobytes(), expected.tobytes())
+                self.assertEqual(shown.size, canvas.size)
+                self.assertEqual(shown.tobytes(), canvas.tobytes())
 
     def test_small_image_fills_the_printable_width(self):
         image = Image.new("RGB", (240, 72), "black")
@@ -181,10 +281,12 @@ class RasterTests(unittest.TestCase):
             self.assertEqual(data[0], 128)
             self.assertEqual(data[1:], bytes(len(data) - 1))
 
-    def test_raster_is_bounded_and_no_extra_feed(self):
+    def test_raster_and_cutter_feed_are_bounded(self):
         image = Image.new("RGB", (200, 2000), "black")
-        canvas = raster.render("hello", image, "1.1.1.1", "browser", "Earth")
-        self.assertLessEqual(canvas.height, config.MAX_HEIGHT)
+        canvas = raster.render("hello", image, sample_metadata())
+        self.assertLessEqual(
+            canvas.height + config.CUTTER_OFFSET, config.MAX_HEIGHT
+        )
         commands = raster.raster_commands(canvas)
         self.assertEqual(commands[0], b"\x1b@\x1ba\x01")
         self.assert_stripes_match(canvas, commands)
@@ -193,7 +295,9 @@ class RasterTests(unittest.TestCase):
         headers, payloads = commands[1:-1:2], commands[2:-1:2]
         self.assertEqual(len(headers), len(payloads))
         heights = [int.from_bytes(header[6:8], "little") for header in headers]
-        self.assertEqual(sum(heights), canvas.height)
+        self.assertEqual(sum(heights), canvas.height + config.CUTTER_OFFSET)
+        feed_size = config.CUTTER_OFFSET * (canvas.width // 8)
+        self.assertEqual(b"".join(payloads)[-feed_size:], bytes(feed_size))
         for header, pixels, height in zip(headers, payloads, heights):
             self.assertEqual(header[:4], b"\x1dv0\x00")
             self.assertEqual(
@@ -208,7 +312,11 @@ class RasterTests(unittest.TestCase):
         heights = [
             int.from_bytes(header[6:8], "little") for header in commands[1:-1:2]
         ]
-        self.assertEqual(heights, [128, 128, 1])
+        feed_heights = [
+            min(128, config.CUTTER_OFFSET - top)
+            for top in range(0, config.CUTTER_OFFSET, 128)
+        ]
+        self.assertEqual(heights, [128, 128, 1, *feed_heights])
         self.assert_stripes_match(canvas, commands)
 
     def test_receipt_ends_with_one_full_cut(self):
@@ -221,7 +329,8 @@ class RasterTests(unittest.TestCase):
                 self.assert_stripes_match(canvas, commands)
 
     def test_invalid_raster_is_rejected(self):
-        canvas = Image.new("1", (config.WIDTH, config.MAX_HEIGHT + 1), 1)
+        height = config.MAX_HEIGHT - config.CUTTER_OFFSET + 1
+        canvas = Image.new("1", (config.WIDTH, height), 1)
         with self.assertRaises(ValueError):
             raster.raster_commands(canvas)
 
@@ -257,7 +366,7 @@ class RasterTests(unittest.TestCase):
 
     def test_oversized_text_is_rejected(self):
         with self.assertRaises(Problem):
-            raster.render("a\n" * 2000, None, "1.1.1.1", "browser", "?")
+            raster.render("a\n" * 2000, None, sample_metadata())
 
     def test_write_handles_partial_writes(self):
         output = []
@@ -275,7 +384,7 @@ class RasterTests(unittest.TestCase):
 
     def test_missing_country_database_is_safe(self):
         with patch.object(config, "GEO_DB", "/nonexistent/geo.mmdb"):
-            self.assertEqual(geo.country_for("1.1.1.1"), "Unknown")
+            self.assertEqual(geo.location_for("1.1.1.1"), "Unknown")
 
 
 class HttpTests(unittest.TestCase):
@@ -358,30 +467,41 @@ class HttpTests(unittest.TestCase):
         with patch.object(raster, "write_printer") as printer:
             self.assertEqual(self.post("hello")[0], 200)
             self.assertEqual(printer.call_count, 1)
-            status, response_headers, _ = self.post("hello")
-            self.assertEqual(status, 429)
-            self.assertIn("Retry-After", response_headers)
+            self.assertEqual(self.post("hello")[0], 409)
         self.assertEqual(len(web.STATE.seen), 1)
+
+    def test_cooldown_after_five_prints(self):
+        with patch.object(raster, "write_printer") as printer:
+            for index in range(5):
+                self.assertEqual(self.post(f"message {index}")[0], 200)
+            status, headers, _ = self.post("one too many")
+            self.assertEqual(status, 429)
+            self.assertIn("Retry-After", headers)
+            self.assertEqual(printer.call_count, 5)
 
     def test_preview_shows_receipt_without_printing_or_reserving(self):
         self.headers["User-Agent"] = "Test Browser"
-        with patch.object(geo, "country_for", return_value="Test Country"):
+        with patch.object(
+            geo, "location_for", return_value="City, Region, Earth"
+        ):
             with patch.object(raster, "write_printer") as printer:
                 status, headers, body = self.preview("hello")
                 result = json.loads(body)
                 self.assertEqual(status, 200)
                 self.assertEqual(headers["Cache-Control"], "no-store")
-                self.assertEqual(
-                    result["metadata"],
-                    {
-                        "ip": "127.0.0.1",
-                        "country": "Test Country",
-                        "browser": "Test Browser",
-                    },
-                )
+                self.assert_preview_metadata(result["metadata"])
                 printer.assert_not_called()
                 self.assertFalse(web.STATE.seen)
                 self.assertFalse(web.STATE.ip_state)
+
+    def assert_preview_metadata(self, metadata):
+        self.assertEqual(set(metadata), {"location", "timestamp"})
+        self.assertEqual(metadata["location"], "City, Region, Earth")
+        self.assertNotIn("browser", metadata)
+        timestamp = datetime.fromisoformat(metadata["timestamp"])
+        self.assertEqual(timestamp.tzinfo, timezone.utc)
+        age = datetime.now(timezone.utc) - timestamp
+        self.assertLess(age, timedelta(seconds=5))
 
     def test_preview_pixels_match_printed_receipt(self):
         image = encoded_image(Image.new("RGB", (40, 30), "red"))
@@ -396,8 +516,8 @@ class HttpTests(unittest.TestCase):
             expected = printable_preview(result["image"])
             commands = printer.call_args.args[1]
             pixels = b"".join(commands[2:-1:2])
-            tear_bytes = config.TEAR_HEIGHT * config.WIDTH // 8
-            self.assertEqual(pixels, expected + bytes(tear_bytes))
+            feed_size = config.CUTTER_OFFSET * config.WIDTH // 8
+            self.assertEqual(pixels, expected + bytes(feed_size))
             self.assertEqual(commands[-1], b"\x1dV\x00")
 
     def test_changes_after_preview_cannot_be_printed(self):
@@ -413,16 +533,67 @@ class HttpTests(unittest.TestCase):
             self.assertFalse(web.STATE.seen)
 
     def test_changed_metadata_requires_new_preview(self):
+        with patch.object(geo, "location_for", return_value="First City"):
+            _, _, body = self.preview("hello")
+        token = json.loads(body)["token"]
+        data = {"text": "hello", "image": "", "preview": token}
+        with (
+            patch.object(geo, "location_for", return_value="Second City"),
+            patch.object(raster, "write_printer") as printer,
+        ):
+            status, _, _ = self.request(
+                "POST", "/api/print", json.dumps(data), self.headers
+            )
+            self.assertEqual(status, 409)
+            printer.assert_not_called()
+
+    def test_browser_change_does_not_invalidate_preview(self):
+        self.headers["User-Agent"] = "First browser"
         _, _, body = self.preview("hello")
         token = json.loads(body)["token"]
         data = {"text": "hello", "image": "", "preview": token}
-        self.headers["User-Agent"] = "A different browser"
+        self.headers["User-Agent"] = "Another browser"
+        with patch.object(raster, "write_printer") as printer:
+            status, _, _ = self.request(
+                "POST", "/api/print", json.dumps(data), self.headers
+            )
+            self.assertEqual(status, 200)
+            printer.assert_called_once()
+
+    def test_tampering_with_preview_timestamp_is_rejected(self):
+        _, _, body = self.preview("hello")
+        token = json.loads(body)["token"]
+        altered = "2000" + token[4:]
+        data = {"text": "hello", "image": "", "preview": altered}
         with patch.object(raster, "write_printer") as printer:
             status, _, _ = self.request(
                 "POST", "/api/print", json.dumps(data), self.headers
             )
             self.assertEqual(status, 409)
             printer.assert_not_called()
+
+    def test_non_ascii_timestamp_is_rejected(self):
+        token = "２０２６-01-01T00:00:00+00:00|" + "a" * 64
+        data = {"text": "hello", "image": "", "preview": token}
+        status, _, _ = self.request(
+            "POST", "/api/print", json.dumps(data), self.headers
+        )
+        self.assertEqual(status, 400)
+
+    def test_print_preserves_preview_timestamp_after_time_passes(self):
+        with patch.object(web, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            _, _, body = self.preview("hello")
+            clock.now.return_value += timedelta(days=1)
+            token = json.loads(body)["token"]
+            data = {"text": "hello", "image": "", "preview": token}
+            with patch.object(raster, "write_printer") as printer:
+                status, _, _ = self.request(
+                    "POST", "/api/print", json.dumps(data), self.headers
+                )
+            self.assertEqual(status, 200)
+            printer.assert_called_once()
+            clock.now.assert_called_once()
 
     def test_print_without_preview_is_rejected(self):
         body = json.dumps({"text": "hello", "image": ""})

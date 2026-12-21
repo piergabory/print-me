@@ -6,6 +6,7 @@ import re
 import socket
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import config, geo, preview, raster, submission
@@ -118,24 +119,34 @@ def write_receipt(canvas, digest, ip):
         ) from None
 
 
-def receipt_for(handler, data, ip):
+def receipt_for(data, ip, timestamp):
     text, image, digest = submission.parse_submission(data)
-    agent = handler.headers.get("User-Agent", "")
-    country = geo.country_for(ip)
-    canvas = raster.render(text, image, ip, agent, country)
-    metadata = raster.metadata_values(ip, agent, country)
+    location = geo.location_for(ip)
+    metadata = raster.metadata_values(location, timestamp)
+    canvas = raster.render(text, image, metadata)
     return canvas, digest, metadata
 
 
 def preview_submission(handler, length, ip):
     data = decode_json(read_body(handler, length))
-    canvas, digest, metadata = receipt_for(handler, data, ip)
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    canvas, digest, metadata = receipt_for(data, ip, timestamp)
     result = {
         "image": preview.encoded_image(canvas),
         "metadata": metadata,
-        "token": preview.token_for(digest, canvas),
+        "token": preview.token_for(digest, canvas, timestamp),
     }
     return json.dumps(result).encode()
+
+
+def preview_timestamp(token):
+    pattern = (
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:"
+        r"[0-9]{2}:[0-9]{2}\+00:00\|[0-9a-f]{64}"
+    )
+    if not isinstance(token, str) or not re.fullmatch(pattern, token):
+        raise Problem(400, "Please preview your message first.")
+    return token.split("|", 1)[0]
 
 
 def print_submission(handler, length, ip):
@@ -147,10 +158,9 @@ def print_submission(handler, length, ip):
     if not isinstance(data, dict) or set(data) != {"text", "image", "preview"}:
         raise Problem(400, "Please preview your message first.")
     token = data.pop("preview")
-    if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{64}", token):
-        raise Problem(400, "Please preview your message first.")
-    canvas, digest, _ = receipt_for(handler, data, ip)
-    if not preview.matches(token, digest, canvas):
+    timestamp = preview_timestamp(token)
+    canvas, digest, _ = receipt_for(data, ip, timestamp)
+    if not preview.matches(token, digest, canvas, timestamp):
         raise Problem(409, "Preview changed. Please preview again.")
     write_receipt(canvas, digest, ip)
     return b'{"ok":true}'

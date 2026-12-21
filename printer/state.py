@@ -45,5 +45,8 @@ class PrintState:
     def update_cooldown(self, ip, now):
         start, count, _ = self.ip_state.get(ip, (now, 0, 0))
         count += 1
-        cooldown = config.BASE_COOLDOWN * (2 ** min(count - 1, 11))
+        cooldown = 0
+        if count >= config.PRINTS_BEFORE_COOLDOWN:
+            exponent = min(count - config.PRINTS_BEFORE_COOLDOWN, 11)
+            cooldown = config.BASE_COOLDOWN * (2**exponent)
         self.ip_state[ip] = (start, count, now + min(config.DAY, cooldown))
