@@ -15,18 +15,37 @@ from .errors import Problem
 
 Image.MAX_IMAGE_PIXELS = config.MAX_PIXELS
 warnings.simplefilter("error", Image.DecompressionBombWarning)
+DEFAULT_SENDER = "Anonymous"
 
 
 def parse_submission(data):
-    if not isinstance(data, dict) or set(data) != {"text", "image"}:
+    if not isinstance(data, dict) or set(data) not in (
+        {"text", "image"},
+        {"text", "image", "from"},
+    ):
         raise Problem(400, "Invalid submission.")
     if not isinstance(data["text"], str) or not isinstance(data["image"], str):
         raise Problem(400, "Invalid submission.")
     text = normalize_text(data["text"])
+    sender = normalize_sender(data.get("from", DEFAULT_SENDER))
     image = decode_image(data["image"]) if data["image"] else None
     if not text and image is None:
         raise Problem(400, "Please add a message or an image.")
-    return text, image, fingerprint(text, image)
+    return text, image, sender, fingerprint(text, image)
+
+
+def normalize_sender(sender):
+    if not isinstance(sender, str):
+        raise Problem(400, "Invalid sender.")
+    sender = unicodedata.normalize("NFC", sender)
+    if len(sender) > config.MAX_SENDER or any(
+        unicodedata.category(char) in ("Cc", "Cs", "Zl", "Zp")
+        for char in sender
+    ):
+        raise Problem(
+            400, "Sender must be a single line of up to 120 characters."
+        )
+    return sender.strip() or DEFAULT_SENDER
 
 
 def normalize_text(text):

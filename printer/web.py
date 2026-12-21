@@ -94,9 +94,9 @@ def write_receipt(canvas, digest, ip):
 
 
 def receipt_for(data, ip, timestamp):
-    text, image, digest = submission.parse_submission(data)
+    text, image, sender, digest = submission.parse_submission(data)
     location = geo.location_for(ip)
-    metadata = raster.metadata_values(location, timestamp)
+    metadata = raster.metadata_values(location, timestamp, sender)
     canvas = raster.render(text, image, metadata)
     return canvas, digest, metadata
 
@@ -108,7 +108,7 @@ def preview_submission(handler, length, ip):
     result = {
         "image": preview.encoded_image(canvas),
         "metadata": metadata,
-        "token": preview.token_for(digest, canvas, timestamp),
+        "token": preview.token_for(digest, canvas, timestamp, metadata["from"]),
     }
     return json.dumps(result).encode()
 
@@ -129,12 +129,12 @@ def print_submission(handler, length, ip):
     if PRINTER_FAULTED:
         raise Problem(503, "Printer needs operator attention.")
     data = decode_json(read_body(handler, length))
-    if not isinstance(data, dict) or set(data) != {"text", "image", "preview"}:
+    if not isinstance(data, dict) or "preview" not in data:
         raise Problem(400, "Please preview your message first.")
     token = data.pop("preview")
     timestamp = preview_timestamp(token)
-    canvas, digest, _ = receipt_for(data, ip, timestamp)
-    if not preview.matches(token, digest, canvas, timestamp):
+    canvas, digest, metadata = receipt_for(data, ip, timestamp)
+    if not preview.matches(token, digest, canvas, timestamp, metadata["from"]):
         raise Problem(409, "Preview changed. Please preview again.")
     write_receipt(canvas, digest, ip)
     return b'{"ok":true}'

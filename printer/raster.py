@@ -45,9 +45,10 @@ def text_width():
     return config.WIDTH - 2 * MARGIN
 
 
-def metadata_values(location, timestamp):
+def metadata_values(location, timestamp, sender):
     location = "".join(c if c.isprintable() else "?" for c in location[:240])
     return {
+        "from": sender,
         "location": location,
         "timestamp": timestamp,
     }
@@ -55,6 +56,7 @@ def metadata_values(location, timestamp):
 
 def metadata_lines(values):
     metadata = (
+        f"From: {values['from']}\n"
         f"Location: {values['location']}\nTimestamp: {values['timestamp']}"
     )
     return wrap(metadata, SMALL_FONT)

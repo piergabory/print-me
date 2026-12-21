@@ -33,6 +33,7 @@ def sample_metadata():
     return raster.metadata_values(
         "Test City, Test Region, Earth",
         "2026-12-21T12:34:56+00:00",
+        "Alex",
     )
 
 
@@ -146,7 +147,7 @@ class SubmissionTests(unittest.TestCase):
     def test_jpeg_is_accepted(self):
         image = Image.new("RGB", (40, 30), "red")
         encoded = encoded_image(image, image_format="JPEG")
-        _, decoded, _ = submission.parse_submission(
+        _, decoded, _, _ = submission.parse_submission(
             {"text": "", "image": encoded}
         )
         self.assertEqual(decoded.size, (40, 30))
@@ -162,8 +163,8 @@ class SubmissionTests(unittest.TestCase):
         image = Image.new("RGB", (40, 30), "red")
         first = encoded_image(image, compress_level=0)
         second = encoded_image(image, compress_level=9)
-        first = submission.parse_submission({"text": "", "image": first})[2]
-        second = submission.parse_submission({"text": "", "image": second})[2]
+        first = submission.parse_submission({"text": "", "image": first})[3]
+        second = submission.parse_submission({"text": "", "image": second})[3]
         self.assertEqual(first, second)
 
     def test_invalid_images_are_rejected(self):
@@ -173,12 +174,31 @@ class SubmissionTests(unittest.TestCase):
 
     def test_empty_submission_is_rejected(self):
         with self.assertRaises(Problem):
-            submission.parse_submission({"text": "  ", "image": ""})
+            submission.parse_submission(
+                {"text": "  ", "image": "", "from": "Alex"}
+            )
+
+    def test_sender_is_trimmed_and_normalized(self):
+        self.assertEqual(submission.normalize_sender("  Zoe\u0308  "), "Zoë")
+        self.assertEqual(submission.normalize_sender("  "), "Anonymous")
+
+    def test_sender_must_be_bounded_single_line_text(self):
+        for sender in (None, "x" * 121, "A\nB", "A\u2028B", "A\ud800B"):
+            with self.subTest(sender=sender), self.assertRaises(Problem):
+                submission.normalize_sender(sender)
+
+    def test_sender_does_not_change_the_duplicate_digest(self):
+        data = {"text": "hello", "image": ""}
+        _, _, _, anonymous_digest = submission.parse_submission(data)
+        _, _, _, signed_digest = submission.parse_submission(
+            {**data, "from": "Alex"}
+        )
+        self.assertEqual(signed_digest, anonymous_digest)
 
 
 class RasterTests(unittest.TestCase):
     def test_location_preserves_unicode_without_control_characters(self):
-        values = raster.metadata_values("Zürich\nCH", "t")
+        values = raster.metadata_values("Zürich\nCH", "t", "Anonymous")
         self.assertEqual(values["location"], "Zürich?CH")
 
     def test_receipt_contains_sender_metadata(self):
@@ -191,6 +211,7 @@ class RasterTests(unittest.TestCase):
         self.assertEqual(
             lines,
             [
+                "From: Alex",
                 "Location: Test City, Test Region, Earth",
                 "Timestamp: 2026-12-21T12:34:56+00:00",
             ],
@@ -494,7 +515,8 @@ class HttpTests(unittest.TestCase):
                 self.assertFalse(web.STATE.ip_state)
 
     def assert_preview_metadata(self, metadata):
-        self.assertEqual(set(metadata), {"location", "timestamp"})
+        self.assertEqual(set(metadata), {"from", "location", "timestamp"})
+        self.assertEqual(metadata["from"], "Anonymous")
         self.assertEqual(metadata["location"], "City, Region, Earth")
         self.assertNotIn("browser", metadata)
         timestamp = datetime.fromisoformat(metadata["timestamp"])
@@ -504,12 +526,13 @@ class HttpTests(unittest.TestCase):
 
     def test_preview_pixels_match_printed_receipt(self):
         image = encoded_image(Image.new("RGB", (40, 30), "red"))
-        data = {"text": "hello", "image": image}
+        data = {"text": "hello", "image": image, "from": "Zoë"}
         with patch.object(raster, "write_printer") as printer:
             _, _, body = self.request(
                 "POST", "/api/preview", json.dumps(data), self.headers
             )
             result = json.loads(body)
+            self.assertEqual(result["metadata"]["from"], "Zoë")
             data["preview"] = result["token"]
             self.request("POST", "/api/print", json.dumps(data), self.headers)
             expected = printable_preview(result["image"])
@@ -540,6 +563,21 @@ class HttpTests(unittest.TestCase):
             patch.object(geo, "location_for", return_value="Second City"),
             patch.object(raster, "write_printer") as printer,
         ):
+            status, _, _ = self.request(
+                "POST", "/api/print", json.dumps(data), self.headers
+            )
+            self.assertEqual(status, 409)
+            printer.assert_not_called()
+
+    def test_changed_sender_requires_new_preview(self):
+        data = {"text": "hello", "image": "", "from": "Alex"}
+        status, _, body = self.request(
+            "POST", "/api/preview", json.dumps(data), self.headers
+        )
+        self.assertEqual(status, 200)
+        data.update(preview=json.loads(body)["token"])
+        data["from"] = "Sam"
+        with patch.object(raster, "write_printer") as printer:
             status, _, _ = self.request(
                 "POST", "/api/print", json.dumps(data), self.headers
             )

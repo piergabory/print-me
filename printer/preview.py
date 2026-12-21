@@ -9,16 +9,19 @@ import secrets
 SECRET = secrets.token_bytes(32)
 
 
-def token_for(digest, canvas, timestamp):
+def token_for(digest, canvas, timestamp, sender):
     dimensions = canvas.width.to_bytes(4, "big")
     dimensions += canvas.height.to_bytes(4, "big")
     content = digest + dimensions + canvas.tobytes() + timestamp.encode("ascii")
+    content += sender.encode("utf-8")
     signature = hmac.new(SECRET, content, hashlib.sha256).hexdigest()
     return f"{timestamp}|{signature}"
 
 
-def matches(token, digest, canvas, timestamp):
-    return hmac.compare_digest(token, token_for(digest, canvas, timestamp))
+def matches(token, digest, canvas, timestamp, sender):
+    return hmac.compare_digest(
+        token, token_for(digest, canvas, timestamp, sender)
+    )
 
 
 def encoded_image(canvas):
