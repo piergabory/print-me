@@ -1,7 +1,6 @@
 .venv/
 __pycache__/
 *.pyc
-node_modules/
 .ruff_cache/
 .direnv/
 .env

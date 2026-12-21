@@ -3,10 +3,8 @@
 import ipaddress
 import math
 import os
-from pathlib import Path
 from urllib.parse import urlsplit
 
-ROOT = Path(__file__).resolve().parent.parent
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "9929"))
 ORIGIN = os.environ.get("PUBLIC_ORIGIN", f"http://localhost:{PORT}")

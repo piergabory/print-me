@@ -443,23 +443,22 @@ class HttpTests(unittest.TestCase):
             "POST", "/api/print", json.dumps(data), self.headers
         )
 
-    def test_get_has_security_headers(self):
-        status, headers, body = self.request("GET", "/")
+    def test_api_responses_have_security_headers(self):
+        status, headers, _ = self.preview("hello")
         self.assertEqual(status, 200)
         self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["Content-Type"], "application/json")
         self.assertIn(
             "frame-ancestors 'none'", headers["Content-Security-Policy"]
         )
-        self.assertIn("font-src 'self'", headers["Content-Security-Policy"])
-        self.assertIn(b'href="./style.css"', body)
 
-    def test_site_fonts_are_served_locally(self):
-        url = "/fonts/IoskeleyMono-Regular.woff2"
-        status, headers, body = self.request("GET", url)
-        self.assertEqual(status, 200)
-        self.assertEqual(headers["Content-Type"], "font/woff2")
-        self.assertEqual(headers["Cache-Control"], "no-store")
-        self.assertEqual(body[:4], b"wOF2")
+    def test_get_returns_json_not_found(self):
+        for path in ("/", "/app.js", "/api/preview"):
+            with self.subTest(path=path):
+                status, headers, body = self.request("GET", path)
+                self.assertEqual(status, 404)
+                self.assertEqual(headers["Content-Type"], "application/json")
+                self.assertEqual(json.loads(body), {"error": "Not found."})
 
     def test_origin_and_print(self):
         headers = {"Content-Type": "application/json"}

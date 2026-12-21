@@ -13,35 +13,9 @@ from . import config, geo, preview, raster, submission
 from .errors import Problem
 from .state import PrintState
 
-ASSETS = {
-    "/": (config.ROOT / "static/index.html", "text/html; charset=utf-8"),
-    "/style.css": (config.ROOT / "static/style.css", "text/css; charset=utf-8"),
-    "/app.js": (
-        config.ROOT / "static/app.js",
-        "text/javascript; charset=utf-8",
-    ),
-    "/preview.css": (
-        config.ROOT / "static/preview.css",
-        "text/css; charset=utf-8",
-    ),
-    "/fonts/IoskeleyMono-Regular.woff2": (
-        config.ROOT / "static/fonts/IoskeleyMono-Regular.woff2",
-        "font/woff2",
-    ),
-    "/fonts/IoskeleyMono-Bold.woff2": (
-        config.ROOT / "static/fonts/IoskeleyMono-Bold.woff2",
-        "font/woff2",
-    ),
-    "/fonts/IoskeleyMono-Italic.woff2": (
-        config.ROOT / "static/fonts/IoskeleyMono-Italic.woff2",
-        "font/woff2",
-    ),
-}
 POLICY = (
-    "default-src 'none'; script-src 'self'; style-src 'self'; "
-    "connect-src 'self'; img-src 'self' blob:; font-src 'self'; "
-    "base-uri 'none'; "
-    "form-action 'self'; frame-ancestors 'none'"
+    "default-src 'none'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'"
 )
 STATE = PrintState()
 PRINT_LOCK = threading.Lock()
@@ -193,9 +167,9 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # No IPs, messages, query strings, or access logs.
 
-    def respond(self, status, body, content_type=None, extra=None):
+    def respond(self, status, body, extra=None):
         self.send_response(status)
-        self.send_header("Content-Type", content_type or "application/json")
+        self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -210,10 +184,7 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
     def do_GET(self):
-        item = ASSETS.get(self.path)
-        if item is None:
-            return self.respond(404, b'{"error":"Not found."}')
-        self.respond(200, item[0].read_bytes(), item[1])
+        self.respond(404, b'{"error":"Not found."}')
 
     def do_POST(self):
         try:

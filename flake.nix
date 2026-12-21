@@ -32,7 +32,6 @@
               ps.pillow
               ps.geoip2
             ]))
-            pkgs.nodejs
             pkgs.ruff
             pkgs.nixfmt
           ];
