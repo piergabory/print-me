@@ -10,7 +10,7 @@ from unittest.mock import call, patch
 
 from PIL import Image
 
-from printer import config, geo, raster, submission, web
+from printer import config, geo, preview, raster, submission, web
 from printer.errors import Problem
 from printer.state import PrintState
 
@@ -141,6 +141,21 @@ class RasterTests(unittest.TestCase):
                 self.assertEqual(pixels[-tear_bytes:], bytes(tear_bytes))
                 self.assertTrue(any(pixels[:-tear_bytes]))
                 self.assertLessEqual(canvas.height, config.MAX_HEIGHT)
+
+    def test_preview_omits_only_the_tear_zone_in_both_orientations(self):
+        for rotation in (0, 180):
+            with self.subTest(rotation=rotation):
+                with patch.object(config, "ROTATION", rotation):
+                    canvas = raster.render("hello", None, "1.1.1.1", "?", "?")
+                    encoded = preview.encoded_image(canvas)
+                shown = Image.open(io.BytesIO(base64.b64decode(encoded)))
+                top = config.TEAR_HEIGHT if rotation == 180 else 0
+                bottom = canvas.height
+                if rotation == 0:
+                    bottom -= config.TEAR_HEIGHT
+                expected = canvas.crop((0, top, canvas.width, bottom))
+                self.assertEqual(shown.size, expected.size)
+                self.assertEqual(shown.tobytes(), expected.tobytes())
 
     def test_small_image_fills_the_printable_width(self):
         image = Image.new("RGB", (240, 72), "black")
@@ -380,7 +395,9 @@ class HttpTests(unittest.TestCase):
             self.request("POST", "/api/print", json.dumps(data), self.headers)
             expected = printable_preview(result["image"])
             commands = printer.call_args.args[1]
-            self.assertEqual(b"".join(commands[2:-1:2]), expected)
+            pixels = b"".join(commands[2:-1:2])
+            tear_bytes = config.TEAR_HEIGHT * config.WIDTH // 8
+            self.assertEqual(pixels, expected + bytes(tear_bytes))
             self.assertEqual(commands[-1], b"\x1dV\x00")
 
     def test_changes_after_preview_cannot_be_printed(self):

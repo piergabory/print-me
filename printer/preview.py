@@ -6,6 +6,8 @@ import hmac
 import io
 import secrets
 
+from . import config
+
 SECRET = secrets.token_bytes(32)
 
 
@@ -21,6 +23,10 @@ def matches(token, digest, canvas):
 
 
 def encoded_image(canvas):
+    # The cutter removes the final feed; rotation puts it at the preview top.
+    top = config.TEAR_HEIGHT if config.ROTATION == 180 else 0
+    bottom = canvas.height if top else canvas.height - config.TEAR_HEIGHT
+    visible = canvas.crop((0, top, canvas.width, bottom))
     output = io.BytesIO()
-    canvas.save(output, format="PNG")
+    visible.save(output, format="PNG")
     return base64.b64encode(output.getvalue()).decode("ascii")
