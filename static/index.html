@@ -28,10 +28,15 @@
         </form>
       </section>
       <div id="preview" class="preview" hidden>
+        <div id="preview-loading" class="preview-loading" role="status" hidden>
+          <span class="preview-spinner" aria-hidden="true"></span>
+          <span>Generating preview…</span>
+        </div>
         <!-- html-validate-disable-next element-required-attributes -- The source is set to an in-memory preview. -->
         <img
           id="preview-image"
           alt="Print preview, including your location and timestamp"
+          hidden
         />
         <p id="preview-metadata" class="visually-hidden"></p>
       </div>

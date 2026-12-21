@@ -4,6 +4,7 @@ const image = document.querySelector("#image");
 const status = document.querySelector("#status");
 const preview = document.querySelector("#preview");
 const previewImage = document.querySelector("#preview-image");
+const previewLoading = document.querySelector("#preview-loading");
 const metadata = document.querySelector("#preview-metadata");
 const send = document.querySelector("#send");
 
@@ -26,6 +27,11 @@ function clearPreview() {
   approvedSubmission = null;
   send.disabled = true;
   preview.hidden = true;
+  previewLoading.hidden = true;
+  if (previewImage.naturalWidth && previewImage.naturalHeight) {
+    previewLoading.style.aspectRatio = `${previewImage.naturalWidth} / ${previewImage.naturalHeight}`;
+  }
+  previewImage.hidden = true;
   previewImage.removeAttribute("src");
   metadata.textContent = "";
   if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -44,6 +50,8 @@ function schedulePreview() {
   previewTimer = null;
   setStatus("");
   if (!hasContent()) return;
+  preview.hidden = false;
+  previewLoading.hidden = false;
   previewTimer = setTimeout(() => {
     previewTimer = null;
     void createPreview();
@@ -133,6 +141,8 @@ function showPreview(data, result) {
   );
   previewUrl = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
   previewImage.src = previewUrl;
+  previewImage.hidden = false;
+  previewLoading.hidden = true;
   const details = result.metadata;
   metadata.textContent = `Location: ${details.location}. Timestamp: ${details.timestamp}.`;
   approvedSubmission = { ...data, preview: result.token };
@@ -167,9 +177,13 @@ async function createPreview() {
     const { response, result } = await postJson("./api/preview", data);
     if (currentRevision !== revision) return;
     if (response.ok) showPreview(data, result);
-    else if (!retryBusyPreview(response, result)) showError(response, result);
+    else if (!retryBusyPreview(response, result)) {
+      clearPreview();
+      showError(response, result);
+    }
   } catch (error) {
     if (currentRevision === revision) {
+      clearPreview();
       setStatus(error.message || "Could not create a preview.", true);
     }
   } finally {

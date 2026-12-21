@@ -111,6 +111,8 @@ test("preview appears automatically with printed metadata", async () => {
   assert.equal(requests.length, 1);
   assert.equal(requests[0].path, "./api/preview");
   assert.equal(window.document.querySelector("#preview").hidden, false);
+  assert.equal(window.document.querySelector("#preview-loading").hidden, true);
+  assert.equal(window.document.querySelector("#preview-image").hidden, false);
   assert.match(
     window.document.querySelector("#preview-metadata").textContent,
     /^Location: Example City, Example Region, Example Country\. Timestamp: 2026-12-21T12:34:56\+00:00\.$/,
@@ -119,14 +121,41 @@ test("preview appears automatically with printed metadata", async () => {
   page.dom.window.close();
 });
 
-test("preparing a preview does not show a label", async () => {
+test("preparing a preview shows a loading placeholder", async () => {
   const page = makePage();
   const message = page.window.document.querySelector("#message");
   message.value = "hello";
   message.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-  assert.equal(page.window.document.querySelector("#status").textContent, "");
+  assert.equal(page.window.document.querySelector("#preview").hidden, false);
+  const loading = page.window.document.querySelector("#preview-loading");
+  assert.equal(loading.hidden, false);
+  assert.match(loading.textContent, /Generating preview/);
+  assert.equal(
+    page.window.document.querySelector("#preview-image").hidden,
+    true,
+  );
   assert.equal(page.window.document.querySelector("#send").disabled, true);
   await runTimers(page);
+  page.dom.window.close();
+});
+
+test("the placeholder remains visible while the preview is in flight", async () => {
+  let finish;
+  const pending = new Promise((resolve) => (finish = resolve));
+  const page = makePage(() => pending);
+  await previewMessage(page);
+  assert.equal(
+    page.window.document.querySelector("#preview-loading").hidden,
+    false,
+  );
+  assert.equal(page.window.document.querySelector("#send").disabled, true);
+  finish(response(previewResult()));
+  await setImmediate();
+  assert.equal(
+    page.window.document.querySelector("#preview-loading").hidden,
+    true,
+  );
+  assert.equal(page.window.document.querySelector("#send").disabled, false);
   page.dom.window.close();
 });
 
@@ -149,7 +178,15 @@ test("editing invalidates the preview and blocks printing", async () => {
   const message = page.window.document.querySelector("#message");
   message.value = "changed";
   message.dispatchEvent(new page.window.Event("input", { bubbles: true }));
-  assert.equal(page.window.document.querySelector("#preview").hidden, true);
+  assert.equal(page.window.document.querySelector("#preview").hidden, false);
+  assert.equal(
+    page.window.document.querySelector("#preview-loading").hidden,
+    false,
+  );
+  assert.equal(
+    page.window.document.querySelector("#preview-image").hidden,
+    true,
+  );
   assert.equal(page.window.document.querySelector("#send").disabled, true);
   submit(page.window);
   await setImmediate();
@@ -179,6 +216,10 @@ test("a temporarily busy printer triggers a preview retry", async () => {
   });
   await previewMessage(page);
   assert.equal(page.window.document.querySelector("#send").disabled, true);
+  assert.equal(
+    page.window.document.querySelector("#preview-loading").hidden,
+    false,
+  );
   await runTimers(page);
   assert.equal(page.requests.length, 2);
   assert.equal(page.window.document.querySelector("#send").disabled, false);
@@ -197,6 +238,33 @@ test("preview errors use the error status", async () => {
   assert.equal(status.textContent, "Image could not be decoded.");
   assert.equal(status.dataset.kind, "error");
   assert.equal(page.window.document.querySelector("#send").disabled, true);
+  assert.equal(page.window.document.querySelector("#preview").hidden, true);
+  page.dom.window.close();
+});
+
+test("clearing content removes the loading placeholder", () => {
+  const page = makePage();
+  const message = page.window.document.querySelector("#message");
+  message.value = "hello";
+  message.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+  message.value = "";
+  message.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+  assert.equal(page.window.document.querySelector("#preview").hidden, true);
+  assert.equal(page.timers.size, 0);
+  page.dom.window.close();
+});
+
+test("updated previews retain the last receipt dimensions while loading", async () => {
+  const page = makePage();
+  await previewMessage(page);
+  const image = page.window.document.querySelector("#preview-image");
+  Object.defineProperty(image, "naturalWidth", { value: 512 });
+  Object.defineProperty(image, "naturalHeight", { value: 350 });
+  const message = page.window.document.querySelector("#message");
+  message.value = "changed";
+  message.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+  const loading = page.window.document.querySelector("#preview-loading");
+  assert.equal(loading.style.aspectRatio, "512 / 350");
   page.dom.window.close();
 });
 
